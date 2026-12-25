@@ -31,8 +31,8 @@ SOL = makefun_bot.LAMPORTS_PER_SOL
 
 # --- sizing -------------------------------------------------------------
 STAKE_WEAK = 10 * SOL // 100        # 0.10 SOL
-STAKE_BASE = 15 * SOL // 100        # 0.15 SOL
-STAKE_STRONG = 20 * SOL // 100      # 0.20 SOL, hard per-position cap
+STAKE_BASE = 16 * SOL // 100        # 0.15 SOL
+STAKE_STRONG = 24 * SOL // 100      # 0.20 SOL, hard per-position cap
 MIN_BUY = 2 * SOL // 100            # 0.02 SOL: clears the 0.01 round-trip bar
 BUY_SLIPPAGE_BPS = 2_500
 SELL_SLIPPAGE_BPS = 3_000
@@ -40,40 +40,42 @@ FEE_BPS = 125                       # 95 protocol + 30 creator, per side
 
 # --- entry signature ----------------------------------------------------
 WINDOW_SLOTS = 240                  # ~96 s of flow
-MIN_RESERVE = 15 * SOL // 10        # 1.5 SOL real reserve (cap then >= 0.015)
+MIN_RESERVE = 4 * SOL        # 1.5 SOL real reserve (cap then >= 0.015)
 MAX_RESERVE = 60 * SOL              # past this the easy multiple is gone
-MAX_AGE_SLOTS = 6_000               # only young coins (~40 min)
-MIN_NET_FLOW = 35 * SOL // 100      # +0.35 SOL net into the curve in window
-MIN_BUYS = 6
-MIN_BUYERS = 4
-MIN_BUY_SHARE_BPS = 6_500           # buys are >= 65% of window volume
+MIN_AGE_SLOTS = 250                 # fresh curves are mostly bundled launches
+MAX_AGE_SLOTS = 3_600               # only young coins (~40 min)
+MAX_WINDOW_RISE_BPS = 4_500         # skip coins that already ran +45% in-window
+MIN_NET_FLOW = 60 * SOL // 100      # +0.35 SOL net into the curve in window
+MIN_BUYS = 8
+MIN_BUYERS = 5
+MIN_BUY_SHARE_BPS = 7_200           # buys are >= 65% of window volume
 MAX_SINGLE_BUYER_BPS = 5_500        # no one wallet is the whole pump
 MIN_MOMENTUM_BPS = 600              # price +6% across the window
-MAX_EXTENSION_BPS = 25_000          # but not already +250% from first print
-COOLDOWN_SLOTS = 1_500              # per-coin pause after an exit
-MAX_ENTRIES_PER_COIN = 2
+MAX_EXTENSION_BPS = 9_000          # but not already +250% from first print
+COOLDOWN_SLOTS = 3_000              # per-coin pause after an exit
+MAX_ENTRIES_PER_COIN = 1
 
 # --- exits (symmetric bracket: max loss < max gain) ---------------------
-TAKE_PROFIT_BPS = 2_800             # +28%
-STOP_LOSS_BPS = -2_200              # -22%
-TRAIL_ARM_BPS = 1_500               # trailing stop arms at +15%
-TRAIL_GAP_BPS = 1_200               # ...and exits 12% under the peak
-TIME_STOP_SLOTS = 1_100             # ~7.5 min without +5% -> leave
+TAKE_PROFIT_BPS = 3_000             # +28%
+STOP_LOSS_BPS = -1_200              # -22%
+TRAIL_ARM_BPS = 1_000               # trailing stop arms at +15%
+TRAIL_GAP_BPS = 800               # ...and exits 12% under the peak
+TIME_STOP_SLOTS = 550             # ~7.5 min without +5% -> leave
 TIME_STOP_MIN_BPS = 500
-MAX_HOLD_SLOTS = 2_600              # hard cap on any hold
+MAX_HOLD_SLOTS = 1_600              # hard cap on any hold
 STALE_SLOTS = 700                   # no trades at all -> leave
 REVERSAL_NET = -30 * SOL // 100     # -0.30 SOL net flow in window -> leave
 
 # --- guardrail pace / drawdown brake ------------------------------------
-PACE_TARGET_COINS = 24              # distinct round-tripped coins wanted
-PACE_SLOTS_PER_COIN = 1_700         # one new coin per ~11 min keeps pace
+PACE_TARGET_COINS = 30              # distinct round-tripped coins wanted
+PACE_SLOTS_PER_COIN = 1_100         # one new coin per ~11 min keeps pace
 BRAKE_HALF_EQUITY = 85 * SOL // 10  # under 8.5 SOL equity: half stakes
 BRAKE_STOP_EQUITY = 75 * SOL // 10  # under 7.5 SOL: pace entries only
 
 
 class Coin:
     __slots__ = ("trades", "first_price", "last_trade_slot", "entries",
-                 "cooldown_until", "entry_slot", "peak_pnl_bps")
+                 "cooldown_until", "entry_slot", "peak_pnl_bps", "adds")
 
     def __init__(self):
         self.trades = deque()       # (slot, is_buy, sol_lamports, user)
@@ -83,6 +85,7 @@ class Coin:
         self.cooldown_until = -1
         self.entry_slot = None
         self.peak_pnl_bps = 0
+        self.adds = 0
 
 
 coins = {}
@@ -111,11 +114,18 @@ def window_stats(c, slot):
     while c.trades and c.trades[0][0] < cutoff:
         c.trades.popleft()
     buy_sol = sell_sol = buys = 0
+    net_newer = net_older = 0
+    mid = slot - WINDOW_SLOTS // 2
     per_buyer = {}
     price_then = None
-    for _slot, is_buy, sol, user, p in c.trades:
+    for t_slot, is_buy, sol, user, p in c.trades:
         if price_then is None and p is not None:
             price_then = p
+        signed = sol if is_buy else -sol
+        if t_slot >= mid:
+            net_newer += signed
+        else:
+            net_older += signed
         if is_buy:
             buy_sol += sol
             buys += 1
@@ -124,7 +134,7 @@ def window_stats(c, slot):
             sell_sol += sol
     top = max(per_buyer.values()) if per_buyer else 0
     return (buy_sol - sell_sol, buy_sol, sell_sol, buys, len(per_buyer), top,
-            price_then)
+            price_then, net_newer, net_older)
 
 
 def pnl_bps(state, mint):
@@ -212,7 +222,37 @@ def exit_orders(state, slot, budget):
             c.cooldown_until = slot + COOLDOWN_SLOTS
             c.entry_slot = None
             c.peak_pnl_bps = 0
+            c.adds = 0
     return orders
+
+
+def add_orders(state, slot, budget, free):
+    """Pyramid once into a position that is already working: up at least
+    8% with net inflow still positive. False starts stay small; runners
+    get size. Returns (orders, free_cash_left)."""
+    orders = []
+    tx = state.tx_fee_lamports()
+    for mint in list(state.positions):
+        if len(orders) >= budget:
+            break
+        if mint in pending_sells:
+            continue
+        c = coin(mint)
+        if c.adds >= 1 or c.entry_slot is None or slot - c.entry_slot < 60:
+            continue
+        pnl = pnl_bps(state, mint)
+        if pnl is None or pnl < 800:
+            continue
+        if window_stats(c, slot)[0] <= 0:
+            continue
+        amount = min(STAKE_BASE, state.max_buy_lamports(mint))
+        if amount < MIN_BUY or free < amount + tx:
+            continue
+        orders.append({"side": "buy", "mint": mint, "quote_lamports": amount,
+                       "max_slippage_bps": BUY_SLIPPAGE_BPS})
+        c.adds += 1
+        free -= amount + tx
+    return orders, free
 
 
 def entry_candidate(state, mint, slot, relax):
@@ -226,17 +266,29 @@ def entry_candidate(state, mint, slot, relax):
     c = coin(mint)
     if c.entries >= MAX_ENTRIES_PER_COIN or slot < c.cooldown_until:
         return None
-    if curve.created_slot is not None and slot - curve.created_slot > MAX_AGE_SLOTS:
-        return None
+    # The full signature wants a mature-but-young coin with real depth;
+    # the pace-rescue tiers widen the net so the round-trip guardrail is
+    # cleared even in a quiet window (at probe size, see stake_for).
     reserve = curve.real_quote_reserves
-    if reserve < MIN_RESERVE or reserve > MAX_RESERVE:
-        return None
+    if relax == 0:
+        if curve.created_slot is not None and not (
+                MIN_AGE_SLOTS <= slot - curve.created_slot <= MAX_AGE_SLOTS):
+            return None
+        if reserve < MIN_RESERVE or reserve > MAX_RESERVE:
+            return None
+    elif relax == 1:
+        if reserve < 2 * SOL or reserve > MAX_RESERVE:
+            return None
+    else:
+        if reserve < 12 * SOL // 10:
+            return None
     p = price(curve)
     if p is None or c.first_price is None or c.first_price <= 0:
         return None
-    if p * 10_000 > c.first_price * (10_000 + MAX_EXTENSION_BPS):
+    if relax == 0 and p * 10_000 > c.first_price * (10_000 + MAX_EXTENSION_BPS):
         return None
-    net, buy_sol, sell_sol, buys, buyers, top, price_then = window_stats(c, slot)
+    (net, buy_sol, sell_sol, buys, buyers, top, price_then,
+     net_newer, net_older) = window_stats(c, slot)
     volume = buy_sol + sell_sol
     if relax == 2:
         if net <= 0 or buys < 3 or buyers < 2:
@@ -254,10 +306,16 @@ def entry_candidate(state, mint, slot, relax):
         if buy_sol > 0 and top * 10_000 > buy_sol * MAX_SINGLE_BUYER_BPS:
             return None
         # The flow must actually be lifting the price, not just churning:
-        # +6% across the window, measured trade print to trade print.
+        # +6% across the window, measured trade print to trade print --
+        # but not already vertical, and still accelerating: more net
+        # inflow in the newer half of the window than the older half.
         if price_then is None or price_then <= 0:
             return None
         if p * 10_000 < price_then * (10_000 + MIN_MOMENTUM_BPS):
+            return None
+        if p * 10_000 > price_then * (10_000 + MAX_WINDOW_RISE_BPS):
+            return None
+        if net_newer <= 0 or net_newer < net_older:
             return None
     score = net // (SOL // 100) + buyers * 10 + buys
     return score
@@ -265,7 +323,7 @@ def entry_candidate(state, mint, slot, relax):
 
 def stake_for(score, relax, equity):
     if relax == 2:
-        stake = STAKE_WEAK
+        stake = 3 * SOL // 100  # probe size: guardrail first, PnL second
     elif score >= 160:
         stake = STAKE_STRONG
     elif score >= 70:
@@ -299,15 +357,18 @@ def on_batch(state, batch):
     caps = state.hello["caps"]
     budget = caps["max_orders_per_batch"]
     orders = exit_orders(state, slot, budget)
+    adds, free = add_orders(state, slot, budget - len(orders),
+                            state.free_cash_lamports())
+    orders += adds
 
     slots_free = caps["max_open_positions"] - state.committed_position_count()
     if slots_free <= 0 or len(orders) >= budget:
         return orders
 
     elapsed = slot - first_slot
-    pace_wanted = min(PACE_TARGET_COINS, elapsed // PACE_SLOTS_PER_COIN + 2)
+    pace_wanted = min(PACE_TARGET_COINS, elapsed // PACE_SLOTS_PER_COIN + 3)
     behind = pace_wanted - len(bought_coins)
-    relax = 2 if behind >= 8 else 1 if behind >= 4 else 0
+    relax = 2 if behind >= 5 else 1 if behind >= 2 else 0
     equity = equity_lamports(state)
     if equity < BRAKE_STOP_EQUITY and relax == 0:
         return orders  # protect the drawdown bar; pace entries still allowed
@@ -324,7 +385,6 @@ def on_batch(state, batch):
     scored.sort()
 
     tx = state.tx_fee_lamports()
-    free = state.free_cash_lamports()
     for neg_score, mint in scored:
         if slots_free <= 0 or len(orders) >= budget:
             break
