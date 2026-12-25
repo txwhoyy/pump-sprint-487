@@ -4,9 +4,10 @@ Idea: on pump.fun most newborn coins die within minutes, but the ones that
 run show a recognisable signature first -- several distinct buyers pushing
 net SOL into the curve over a short window while the price is rising but
 not yet vertical. This bot only buys that signature, in small size, and
-leaves on a symmetric bracket: the most a position can lose (stop -22%)
-is smaller than the most it can make (take-profit +28%, plus a trailing
-stop once it is up 15%). A time stop and a flow-reversal exit recycle the
+leaves on a symmetric bracket: the most a position can lose (stop -12%)
+is smaller than the most it can make (take-profit +30%, plus a trailing
+stop once it is up 10%). Winners that keep drawing inflow get one
+pyramid add; false starts stay small. A time stop and a flow-reversal exit recycle the
 five position slots so the bot keeps turning over fresh coins instead of
 marrying a dead one; that turnover is also what clears the guardrail of
 round trips of at least 0.01 SOL on at least 20 distinct coins. If the
@@ -31,8 +32,8 @@ SOL = makefun_bot.LAMPORTS_PER_SOL
 
 # --- sizing -------------------------------------------------------------
 STAKE_WEAK = 10 * SOL // 100        # 0.10 SOL
-STAKE_BASE = 16 * SOL // 100        # 0.15 SOL
-STAKE_STRONG = 24 * SOL // 100      # 0.20 SOL, hard per-position cap
+STAKE_BASE = 16 * SOL // 100        # 0.16 SOL
+STAKE_STRONG = 24 * SOL // 100      # 0.24 SOL, hard per-position cap
 MIN_BUY = 2 * SOL // 100            # 0.02 SOL: clears the 0.01 round-trip bar
 BUY_SLIPPAGE_BPS = 2_500
 SELL_SLIPPAGE_BPS = 3_000
@@ -40,27 +41,27 @@ FEE_BPS = 125                       # 95 protocol + 30 creator, per side
 
 # --- entry signature ----------------------------------------------------
 WINDOW_SLOTS = 240                  # ~96 s of flow
-MIN_RESERVE = 4 * SOL        # 1.5 SOL real reserve (cap then >= 0.015)
+MIN_RESERVE = 4 * SOL               # real reserve floor (cap then >= 0.04)
 MAX_RESERVE = 60 * SOL              # past this the easy multiple is gone
 MIN_AGE_SLOTS = 250                 # fresh curves are mostly bundled launches
 MAX_AGE_SLOTS = 3_600               # only young coins (~40 min)
 MAX_WINDOW_RISE_BPS = 4_500         # skip coins that already ran +45% in-window
-MIN_NET_FLOW = 60 * SOL // 100      # +0.35 SOL net into the curve in window
+MIN_NET_FLOW = 60 * SOL // 100      # +0.60 SOL net into the curve in window
 MIN_BUYS = 8
 MIN_BUYERS = 5
-MIN_BUY_SHARE_BPS = 7_200           # buys are >= 65% of window volume
+MIN_BUY_SHARE_BPS = 7_200           # buys are >= 72% of window volume
 MAX_SINGLE_BUYER_BPS = 5_500        # no one wallet is the whole pump
 MIN_MOMENTUM_BPS = 600              # price +6% across the window
-MAX_EXTENSION_BPS = 9_000          # but not already +250% from first print
+MAX_EXTENSION_BPS = 9_000          # but not already +90% from first print
 COOLDOWN_SLOTS = 3_000              # per-coin pause after an exit
 MAX_ENTRIES_PER_COIN = 1
 
 # --- exits (symmetric bracket: max loss < max gain) ---------------------
-TAKE_PROFIT_BPS = 3_000             # +28%
-STOP_LOSS_BPS = -1_200              # -22%
-TRAIL_ARM_BPS = 1_000               # trailing stop arms at +15%
-TRAIL_GAP_BPS = 800               # ...and exits 12% under the peak
-TIME_STOP_SLOTS = 550             # ~7.5 min without +5% -> leave
+TAKE_PROFIT_BPS = 3_000             # +30%
+STOP_LOSS_BPS = -1_200              # -12%
+TRAIL_ARM_BPS = 1_000               # trailing stop arms at +10%
+TRAIL_GAP_BPS = 800               # ...and exits 8% under the peak
+TIME_STOP_SLOTS = 550             # ~3.7 min without +5% -> leave
 TIME_STOP_MIN_BPS = 500
 MAX_HOLD_SLOTS = 1_600              # hard cap on any hold
 STALE_SLOTS = 700                   # no trades at all -> leave
@@ -68,7 +69,7 @@ REVERSAL_NET = -30 * SOL // 100     # -0.30 SOL net flow in window -> leave
 
 # --- guardrail pace / drawdown brake ------------------------------------
 PACE_TARGET_COINS = 30              # distinct round-tripped coins wanted
-PACE_SLOTS_PER_COIN = 1_100         # one new coin per ~11 min keeps pace
+PACE_SLOTS_PER_COIN = 1_100         # one new coin per ~7 min keeps pace
 BRAKE_HALF_EQUITY = 85 * SOL // 10  # under 8.5 SOL equity: half stakes
 BRAKE_STOP_EQUITY = 75 * SOL // 10  # under 7.5 SOL: pace entries only
 

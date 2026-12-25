@@ -16,18 +16,21 @@ signature first: several distinct buyers pushing net SOL into the curve
 over a short window while the price rises but is not yet vertical. The
 bot buys only that signature:
 
-- **Entry** — real reserve 1.5–60 SOL, coin younger than ~40 minutes,
-  at least +0.35 SOL net flow in the trailing ~96 seconds from at least
-  6 buys by at least 4 distinct buyers, buys at least 65% of window
-  volume, no single wallet over 55% of buy flow, price up at least 6%
-  across the window and not already +250% from its first print.
-- **Size** — 0.10–0.20 SOL per position depending on flow strength,
-  always inside the 1%-of-reserve order cap; stakes halve if equity
-  falls under 8.5 SOL.
-- **Exit, symmetric bracket** — take-profit +28%, stop-loss −22% (the
+- **Entry** — real reserve 4–60 SOL, coin 250–3,600 slots old (fresh
+  curves are mostly bundled launches), at least +0.60 SOL net flow in
+  the trailing ~96 seconds from at least 8 buys by at least 5 distinct
+  buyers, buys at least 72% of window volume, no single wallet over
+  55% of buy flow, price up 6–45% across the window, not already +90%
+  from its first print, and flow still accelerating (more net inflow
+  in the newer half of the window than the older half).
+- **Size** — 0.10–0.24 SOL per position depending on flow strength,
+  always inside the 1%-of-reserve order cap, plus one 0.16 SOL pyramid
+  add into a position already up 8% with inflow still positive; stakes
+  halve if equity falls under 8.5 SOL.
+- **Exit, symmetric bracket** — take-profit +30%, stop-loss −12% (the
   most a position can lose is less than the most it can make), a
-  trailing stop that arms at +15% and exits 12% under the peak, a
-  ~7.5-minute time stop when a position has not reached +5%, a hard
+  trailing stop that arms at +10% and exits 8% under the peak, a
+  ~3.7-minute time stop when a position has not reached +5%, a hard
   hold cap, a stale-coin exit, and a flow-reversal exit.
 - **Turnover guardrail** — the time stop recycles the five slots into
   fresh coins; if the pace of distinct round-tripped coins falls behind
